@@ -45,6 +45,26 @@ ncm-cli song get --id 123
 - `--upstream <url>`：上游 NeteaseCloudMusicApi Enhanced 地址（等价环境变量 `NCM_UPSTREAM`，flag 优先）。未配置时调用直接失败。
 - `--raw`：跳过瘦身转换，直出上游原始 JSON（仍包裹在 `{"data":...}` 内）。多端点合并命令（`song get --fields`）按字段分组：`{"data":{"detail":<上游响应>,"url":<上游响应>}}`，per-id 字段（lyric/lyric-word）为 `{"<id>":<上游响应>}`。
 
+## 写操作安全模型
+
+写命令（改动账号数据）遵循统一门控，面向 Agent 非交互：
+
+- **默认拒绝**：写命令未带任何门控 flag 时返回 `INVALID_ARGUMENT`（exit 2），不向上游发写请求。
+- `--confirm`：真实执行写操作，成功输出 `data.mutating=true`。
+- `--dry-run`：仅预览「将要执行的操作」，不发写请求、不需 `--confirm`，输出 `data.mutating=false` + `dry_run=true`。`--dry-run` 与 `--confirm` 同给时 `--dry-run` 优先。
+
+所有写命令成功输出的 `data` 内带 `"mutating": true`（dry-run 时 `false`），Agent 据此识别「这条命令改动了账号」。只读命令天然无此字段（等价无副作用）。
+
+```
+# 预览（不写入）
+ncm-cli like like --id 347230 --dry-run
+=> {"data":{"id":"347230","liked":true,"mutating":false,"dry_run":true}}
+
+# 真实执行
+ncm-cli like like --id 347230 --confirm
+=> {"data":{"id":"347230","liked":true,"mutating":true}}
+```
+
 ## 转换约定（transform 层统一）
 
 - **id 一律字符串**：网易 id 是大整数（如 `109951166209276274`），转字符串避免 jq/JS 精度丢失
@@ -97,13 +117,17 @@ ncm-cli song get --id 123
 | `discover new-songs` | 推荐新音乐（`--limit`） |
 | `discover toplist` | 榜单列表 |
 
-### playlist（读）
+### playlist（读 + 写）
 
 | 命令 | 说明 | flag |
 |------|------|------|
 | `playlist list` | 用户歌单列表（含 `is_own`） | `--uid`、`--limit`、`--offset` |
 | `playlist get` | 歌单详情 | `--id` |
 | `playlist tracks` | 歌单全部歌曲 → `{tracks:[...]}` | `--id`、`--limit`、`--offset` |
+| `playlist create` | 新建歌单（写）→ `{id,name}` | `--name`、`--confirm`/`--dry-run` |
+| `playlist delete` | 删除歌单（写，不可逆）→ `{deleted_ids}` | `--id`（逗号分隔多个）、`--confirm`/`--dry-run` |
+| `playlist add-song` | 向歌单添加歌曲（写）→ `{pid,song_ids}` | `--pid`、`--song-ids`（逗号分隔）、`--confirm`/`--dry-run` |
+| `playlist remove-song` | 从歌单移除歌曲（写）→ `{pid,song_ids}` | `--pid`、`--song-ids`、`--confirm`/`--dry-run` |
 
 ### account（读）
 
@@ -112,11 +136,13 @@ ncm-cli song get --id 123
 | `account status` | 登录状态 `{user_id,nickname}`，未登录→`NOT_LOGGED_IN` |
 | `account detail` | 账号详情（需登录） |
 
-### like（读）
+### like（读 + 写）
 
-| 命令 | 说明 |
-|------|------|
-| `like list` | 红心歌曲 id 列表 → `{song_ids:[...]}`（需登录） |
+| 命令 | 说明 | flag |
+|------|------|------|
+| `like list` | 红心歌曲 id 列表 → `{song_ids:[...]}`（需登录） | `--uid` |
+| `like like` | 喜欢歌曲（写）→ `{id,liked:true}` | `--id`、`--confirm`/`--dry-run` |
+| `like unlike` | 取消喜欢歌曲（写）→ `{id,liked:false}` | `--id`、`--confirm`/`--dry-run` |
 
 ## JSON 契约示例
 
@@ -151,6 +177,16 @@ ncm-cli song get --id 123
 // like list
 {"song_ids":["41554554","286720","5279829",...]}
 
+// 写命令（成功，mutating:true）
+{"id":"347230","liked":true,"mutating":true}                          // like like
+{"id":"347230","liked":false,"mutating":true}                         // like unlike
+{"id":"18133251824","name":"夜跑歌单","mutating":true}                  // playlist create
+{"deleted_ids":["6812423091"],"mutating":true}                        // playlist delete
+{"pid":"6812423091","song_ids":["347230","347231"],"mutating":true}    // playlist add-song
+
+// 写命令预览（--dry-run，mutating:false + dry_run:true，不发请求）
+{"id":"347230","liked":true,"mutating":false,"dry_run":true}
+
 // discover toplist
 {"id":"19723756","name":"飙升榜","update_frequency":"刚刚更新"}
 
@@ -171,4 +207,10 @@ ncm-cli song get --id 123
 
 # 直出上游原始 JSON（debug 用）
 ./ncm-cli --raw song get --id 347230
+
+# 写操作（先预览再执行）
+./ncm-cli playlist create --name "夜跑歌单" --dry-run
+./ncm-cli playlist create --name "夜跑歌单" --confirm
+./ncm-cli playlist add-song --pid 6812423091 --song-ids 347230,347231 --confirm
+./ncm-cli like like --id 347230 --confirm
 ```

@@ -34,18 +34,28 @@ func init() {
 		"直出上游原始 JSON（跳过瘦身转换，仍包裹在 {\"data\":...} 内）")
 	rootCmd.PersistentFlags().String("upstream", "",
 		"上游 NeteaseCloudMusicApi Enhanced 地址（如 http://host:3000），也可用环境变量 NCM_UPSTREAM")
-	// --upstream 优先于 NCM_UPSTREAM；两者都缺时在实际调用前由 PreRun 拦截报错。
+	// --upstream 优先于 NCM_UPSTREAM。写命令的门控与上游检查交给 RunE 内的 guardWrite + client：
+	// dry-run 不需上游、不发请求；无 flag 由 guardWrite 返回写操作 hint；--confirm 但未配上游由 client.Post 报错。
+	// 只读命令仍在此强制上游配置（调用前拦截）。
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		u, _ := cmd.Flags().GetString("upstream")
 		if u == "" {
 			u = os.Getenv("NCM_UPSTREAM")
 		}
 		if u == "" {
+			if isWriteCmd(cmd) {
+				return nil // 写命令按 dry-run/confirm 分流，上游缺失由 guardWrite/client 处理
+			}
 			return fmt.Errorf("未配置上游地址：请用 --upstream <url> 或环境变量 NCM_UPSTREAM 指向你的 NeteaseCloudMusicApi Enhanced 实例")
 		}
 		client.SetBaseURL(u)
 		return nil
 	}
+}
+
+// isWriteCmd 判断命令是否注册了写操作门控 flag（--confirm/--dry-run）。
+func isWriteCmd(cmd *cobra.Command) bool {
+	return cmd.Flags().Lookup("confirm") != nil
 }
 
 // Raw 返回全局 --raw 标志值。
