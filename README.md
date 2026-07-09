@@ -90,6 +90,9 @@ go build -o ncm-cli .
 export NCM_UPSTREAM=http://<your-enhanced-host>:3000
 # 或每条命令带 --upstream http://<host>:3000
 
+# 版本自检（纯本地元命令，不触达上游）
+./ncm-cli version     # {"data":{"version","commit","date"}}
+
 # 只读示例
 ./ncm-cli search --keywords 晴天 --limit 5
 ./ncm-cli song get --id 186016 --fields detail,url,lyric
@@ -140,4 +143,18 @@ go test ./...
 /opsx:propose    # 生成提案与契约
 /opsx:apply      # 实现
 /opsx:archive    # 归档
+```
+
+---
+
+## 发布流程
+
+发布由 [goreleaser](https://goreleaser.com) v2 驱动，配置见 `.goreleaser.yaml`。
+
+- **tag 触发自动发布**：推送形如 `v*` 的 git tag（如 `v0.1.0`）会触发 `.github/workflows/release.yml`，交叉编译 5 个平台归档（`linux`/`darwin` × `amd64`/`arm64` + `windows/amd64`，禁用 CGO）、生成 `checksums.txt` 与按 Conventional Commits 中文分组的 changelog，并创建 GitHub Release。版本号经 ldflags 注入二进制，`ncm-cli version` 输出对应 tag 语义版本。
+- **CI 兜底**：每次 push / pull_request 触发 `.github/workflows/ci.yml` 执行 `go build ./... && go test ./...`，tag 发布前先在常规分支验证可编译、可测试。
+- **手动干跑**：`workflow_dispatch` 手动触发 release workflow 时仅 snapshot 构建、上传 artifact，不创建 Release；本地可用 `goreleaser release --snapshot --clean` 同样干跑（无需 tag、不推远端）。
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0   # 触发自动发布
 ```

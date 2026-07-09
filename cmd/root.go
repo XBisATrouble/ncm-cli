@@ -21,6 +21,9 @@ var rootCmd = &cobra.Command{
 	Long:          "ncm-cli 把网易云音乐 API 转换为瘦身、可串联的结构化 JSON，供 Agent 使用。",
 	SilenceErrors: true,
 	SilenceUsage:  true,
+	// Version 非空才会注册 --version flag；模板自定义为与 version 子命令一致的 JSON，
+	// 不复用 cobra 默认的 `ncm-cli version <x>` 纯文本（违反统一输出契约）。
+	Version: version,
 }
 
 func Execute() {
@@ -30,6 +33,9 @@ func Execute() {
 }
 
 func init() {
+	// --version 输出与 `ncm-cli version` 一致的 JSON 包裹（非 cobra 默认纯文本）。
+	rootCmd.SetVersionTemplate(`{"data":{"version":"` + version + `","commit":"` + commit + `","date":"` + date + `"}}` + "\n")
+
 	rootCmd.PersistentFlags().BoolVar(&rawFlag, "raw", false,
 		"直出上游原始 JSON（跳过瘦身转换，仍包裹在 {\"data\":...} 内）")
 	rootCmd.PersistentFlags().String("upstream", "",
@@ -46,6 +52,9 @@ func init() {
 			if isWriteCmd(cmd) {
 				return nil // 写命令按 dry-run/confirm 分流，上游缺失由 guardWrite/client 处理
 			}
+			if isLocalCmd(cmd) {
+				return nil // 纯本地元命令（如 version）不触达上游
+			}
 			return fmt.Errorf("未配置上游地址：请用 --upstream <url> 或环境变量 NCM_UPSTREAM 指向你的 NeteaseCloudMusicApi Enhanced 实例")
 		}
 		client.SetBaseURL(u)
@@ -56,6 +65,11 @@ func init() {
 // isWriteCmd 判断命令是否注册了写操作门控 flag（--confirm/--dry-run）。
 func isWriteCmd(cmd *cobra.Command) bool {
 	return cmd.Flags().Lookup("confirm") != nil
+}
+
+// isLocalCmd 判断命令是否标记为纯本地（不触达上游），如 version。
+func isLocalCmd(cmd *cobra.Command) bool {
+	return cmd.Annotations["ncm-cli/local"] == "true"
 }
 
 // Raw 返回全局 --raw 标志值。

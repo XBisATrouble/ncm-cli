@@ -1,0 +1,72 @@
+version: 2
+
+project_name: ncm-cli
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: ncm-cli
+    main: .
+    binary: ncm-cli
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    # windows/arm64 概率极低，排除以免多一产物噪音。
+    ignore:
+      - goos: windows
+        goarch: arm64
+    flags:
+      - -trimpath
+    # 版本信息注入 cmd 包变量（非 main 包），见 cmd/version.go。
+    ldflags:
+      - -s -w -X ncm-cli/cmd.version={{.Version}} -X ncm-cli/cmd.commit={{.ShortCommit}} -X ncm-cli/cmd.date={{.CommitDate}}
+
+archives:
+  # v2 用 formats（复数）；非 windows 用 tar.gz。
+  - formats:
+      - tar.gz
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    # windows 用 zip。
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github
+  sort: asc
+  # 按 Conventional Commits 中文分组；排除 chore: 噪音。
+  groups:
+    - title: 新功能
+      regexp: ^.*feat(?:\(.+\))?!?:.+$
+      order: 0
+    - title: 问题修复
+      regexp: ^.*fix(?:\(.+\))?!?:.+$
+      order: 1
+    - title: 重构
+      regexp: ^.*refactor(?:\(.+\))?!?:.+$
+      order: 2
+    - title: 文档
+      regexp: ^.*docs(?:\(.+\))?!?:.+$
+      order: 3
+    - title: 其他
+      order: 999
+  filters:
+    exclude:
+      - "^chore:"
+
+release:
+  draft: false
+  prerelease: auto
