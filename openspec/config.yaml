@@ -1,0 +1,37 @@
+schema: spec-driven
+
+# 项目定位、关联仓库、陷阱、三层链路已在 CLAUDE.md 和 README.md 完整描述，
+# 此处不重复。本文件只管生成 OpenSpec artifact 时的文风和格式约定。
+context: |
+  语言：所有 artifact 使用简体中文（代码、字段名、路径、HTTP path、flag 名、Go 类型名保留英文）。
+  引用真源：涉及字段契约 / 端点行为 / 错误文本时，引用代码位置（file:line）或引用
+  openspec/specs/ 下的既有 spec；不脱离源码凭空描述。端点行为以实测为准（网易云无官方文档）。
+  三层链路：涉及新命令的 change，What Changes 须体现 cmd → client → transform 三层分工。
+  安全模型：涉及写操作的 change，必须显式声明 --confirm/--dry-run 门控与 mutating 标记。
+  体量：单个 change 聚焦一件事；横切多资源的改动拆成多个 change。
+
+rules:
+  proposal:
+    - 结构固定为 Why / What Changes / Impact 三节，不增加顶级节
+    - Why 用 2-4 句写清动机，避免堆砌背景
+    - What Changes 用分组 bullet，一条 bullet 一个可审查的改动点
+    - 涉及新命令时，What Changes 须点明所属资源与动词（gh 式 <resource> <action>）
+    - 涉及写操作时，须显式写明该命令受 --confirm/--dry-run 门控
+    - Impact 明确列出受影响的 spec 名和代码模块（cmd/client/transform）
+  specs:
+    - Requirement 使用 SHALL / SHALL NOT 句式，一个 Requirement 对应一条可验证契约
+    - 每个 Requirement 至少配一个 `#### Scenario`，采用 WHEN / THEN（必要时加 GIVEN）
+    - Scenario 描述可观察行为（命令入参、stdout JSON、exit code、mutating 标记），不描述实现细节
+    - 字段名、path、flag 名、错误 code 用反引号包裹，与代码保持一致
+    - 涉及 id 字段的契约须声明其为字符串（网易大整数精度约束）
+  design:
+    - 仅在「有多方案权衡」或「引入新抽象」时写 design.md，简单 change 可省略
+    - 必写：所选方案 + 被否决的替代方案 + 否决理由
+    - 涉及上游端点行为差异（缓存/旧版结构/错误码）时，附实测结论作为决策依据
+    - 涉及时序交互用 mermaid sequenceDiagram，不用 ASCII art
+  tasks:
+    - 每个 task 是一个可独立提交的工作单元（实现、测试、文档三类之一）
+    - 标题用祈使句开头（「实现…」、「补…测试」、「更新…」）
+    - 实现类 task 后紧跟对应的测试 task，不要把测试合并进实现
+    - 涉及新命令的 change，client / transform / cmd 三层各自成 task，不合并
+    - 不写「review」、「讨论」这类非交付性 task
