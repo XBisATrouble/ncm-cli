@@ -39,3 +39,9 @@ func Fail(e *Error) {
 	fmt.Println(string(b))
 	os.Exit(e.Code.ExitCode())
 }
+
+// Warn 输出人类可读警告到 stderr。用于部分降级提示（如某专辑发布时间查不到），
+// 不影响 stdout 的 { "data": ... } JSON 契约，Agent 仍读 stdout。
+func Warn(msg string) {
+	fmt.Fprintln(os.Stderr, "warn: "+msg)
+}

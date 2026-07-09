@@ -2,6 +2,9 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
+	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -16,10 +19,14 @@ var (
 	playlistLimit  int
 	playlistOffset int
 	// 写命令专用 flag
-	playlistName    string // create --name
+	playlistName     string // create / rename --name
 	playlistDeleteID string // delete --id（逗号分隔多 id）
-	playlistPID     string // add/remove-song --pid
-	playlistSongIDs string // add/remove-song --song-ids（逗号分隔）
+	playlistPID      string // add/remove-song --pid
+	playlistSongIDs  string // add/remove-song --song-ids（逗号分隔）
+	playlistBy       string // reorder-songs --by
+	playlistOrderStr string // reorder --order（逗号分隔歌单 id）
+	playlistDesc     string // set-desc --desc
+	playlistTags     string // set-tags --tags（逗号分隔）
 )
 
 var playlistCmd = &cobra.Command{
@@ -209,8 +216,295 @@ var playlistRemoveSongCmd = &cobra.Command{
 	},
 }
 
+var playlistReorderSongsCmd = &cobra.Command{
+	Use:   "reorder-songs",
+	Short: "按专辑时间线重排歌单内歌曲顺序并写回（写操作）",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if playlistID == "" {
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --id"))
+		}
+		if playlistBy != "album" {
+			output.Fail(output.NewError(output.CodeInvalidArgument, "--by 仅支持 album（其他排序键留后续版本）"))
+		}
+		dryRun, e := guardWrite(cmd)
+		if e != nil {
+			output.Fail(e)
+		}
+		runReorderSongs(playlistID, dryRun)
+		return nil
+	},
+}
+
+// runReorderSongs 拉取歌单全量歌曲 → 并发回填专辑发布时间 → SortByAlbum 排序 → dry-run 预览或写回。
+// 写回前重新拉一次校验 song_id 集合与排序时一致（design D4），不一致拒绝并提示。
+func runReorderSongs(pid string, dryRun bool) {
+	raw, e := client.PlaylistTrackAll(pid, 0, 0)
+	if e != nil {
+		output.Fail(e)
+	}
+	tracks, e := transform.SortTracksFromPlaylist(raw)
+	if e != nil {
+		output.Fail(e)
+	}
+	songs, e := transform.TracksFromPlaylist(raw)
+	if e != nil {
+		output.Fail(e)
+	}
+	enrichPublishTimes(tracks)
+	sorted, err := transform.SortByAlbum(tracks)
+	if err != nil {
+		output.Fail(output.NewError(output.CodeUpstreamError, "排序失败: "+err.Error()))
+	}
+	songIDs, outTracks := reorderOutput(sorted, songs)
+
+	if len(songIDs) == 0 {
+		renderMutation(dryRun, map[string]any{"song_ids": songIDs, "tracks": outTracks})
+		return
+	}
+	if dryRun {
+		renderMutation(true, map[string]any{"song_ids": songIDs, "tracks": outTracks})
+		return
+	}
+
+	// 写回前重新拉取，校验 song_id 集合未变（歌单可能被外部增删）。
+	raw2, e := client.PlaylistTrackAll(pid, 0, 0)
+	if e != nil {
+		output.Fail(e)
+	}
+	recheck, e := transform.SortTracksFromPlaylist(raw2)
+	if e != nil {
+		output.Fail(e)
+	}
+	if !sameSongIDSet(tracks, recheck) {
+		added, removed := songIDSetDiff(tracks, recheck)
+		output.Fail(output.NewErrorWithHint(output.CodeUpstreamError,
+			fmt.Sprintf("写回前一致性校验失败：歌单 song_id 集合与排序时不一致（外部新增 %d 首，移除 %d 首）", len(added), len(removed)),
+			fmt.Sprintf("新增: %v；移除: %v。重新运行 --dry-run 获取最新顺序后再 --confirm", added, removed)))
+	}
+	if _, e := client.PlaylistReorderSongs(pid, songIDs); e != nil {
+		output.Fail(e)
+	}
+	renderMutation(false, map[string]any{"song_ids": songIDs, "tracks": outTracks})
+}
+
+// enrichPublishTimes 并发为 SortTrack 回填专辑发布时间（design D5）。同专辑只查一次；
+// 查不到（下架/404）的歌曲保持 PublishTime=0（排序时置中保持原相对序）并输出 stderr 警告（design D3，不静默丢弃）。
+func enrichPublishTimes(tracks []transform.SortTrack) {
+	distinct := []string{}
+	seen := map[string]bool{}
+	for _, t := range tracks {
+		if t.AlbumID == "" || t.AlbumID == "0" || seen[t.AlbumID] {
+			continue
+		}
+		seen[t.AlbumID] = true
+		distinct = append(distinct, t.AlbumID)
+	}
+	var mu sync.Mutex
+	pub := map[string]int64{}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 3) // 限并发避免压垮上游（实测无限制会触发 HTTP 405）
+	fetch := func(albumID string) {
+		defer wg.Done()
+		sem <- struct{}{}
+		defer func() { <-sem }()
+		// 上游对短时高频请求会瞬态返回 405，退避重试。
+		var pubTime int64
+		var lastErr *output.Error
+		for attempt := 0; attempt < 3; attempt++ {
+			raw, e := client.Album(albumID)
+			if e == nil {
+				if d, e2 := transform.AlbumFromDetail(raw); e2 == nil {
+					pubTime = d.PublishTime
+					lastErr = nil
+					break
+				} else {
+					lastErr = e2
+				}
+			} else {
+				lastErr = e
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		if lastErr != nil {
+			output.Warn(fmt.Sprintf("专辑 %s 发布时间获取失败（%s），其歌曲将保持原相对位置", albumID, lastErr.Message))
+			return
+		}
+		mu.Lock()
+		pub[albumID] = pubTime
+		mu.Unlock()
+	}
+	for _, aid := range distinct {
+		wg.Add(1)
+		go fetch(aid)
+	}
+	wg.Wait()
+	for i := range tracks {
+		if pt, ok := pub[tracks[i].AlbumID]; ok {
+			tracks[i].PublishTime = pt
+		}
+	}
+}
+
+// reorderOutput 把排序后的 SortTrack 映射为 song_ids 列表与精简 Song 列表（按 OrigIndex 取原 Song）。
+func reorderOutput(sorted []transform.SortTrack, songs []transform.Song) ([]string, []transform.Song) {
+	songIDs := make([]string, 0, len(sorted))
+	out := make([]transform.Song, 0, len(sorted))
+	for _, t := range sorted {
+		songIDs = append(songIDs, t.SongID)
+		if t.OrigIndex < len(songs) {
+			out = append(out, songs[t.OrigIndex])
+		}
+	}
+	return songIDs, out
+}
+
+// sameSongIDSet 比较两组 SortTrack 的 SongID 集合（含重复计数）是否相同。
+func sameSongIDSet(a, b []transform.SortTrack) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	m := map[string]int{}
+	for _, t := range a {
+		m[t.SongID]++
+	}
+	for _, t := range b {
+		m[t.SongID]--
+	}
+	for _, c := range m {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// songIDSetDiff 返回 cur 相对 base 的集合差异：added（cur 有 base 无，即外部新增）、removed（base 有 cur 无，即外部移除）。
+func songIDSetDiff(base, cur []transform.SortTrack) (added, removed []string) {
+	cb := map[string]int{}
+	for _, t := range cur {
+		cb[t.SongID]++
+	}
+	cbase := map[string]int{}
+	for _, t := range base {
+		cbase[t.SongID]++
+	}
+	for id, n := range cb {
+		if cbase[id] < n {
+			added = append(added, id)
+		}
+	}
+	for id, n := range cbase {
+		if cb[id] < n {
+			removed = append(removed, id)
+		}
+	}
+	return added, removed
+}
+
+var playlistReorderCmd = &cobra.Command{
+	Use:   "reorder",
+	Short: "调整用户歌单间顺序（写操作）",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		ids := splitComma(playlistOrderStr)
+		if len(ids) == 0 {
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --order（逗号分隔的歌单 id 序列）"))
+		}
+		dryRun, e := guardWrite(cmd)
+		if e != nil {
+			output.Fail(e)
+		}
+		if dryRun {
+			renderMutation(true, map[string]any{"order": ids})
+			return nil
+		}
+		if _, e := client.PlaylistOrder(ids); e != nil {
+			output.Fail(e)
+		}
+		renderMutation(false, map[string]any{"order": ids})
+		return nil
+	},
+}
+
+var playlistRenameCmd = &cobra.Command{
+	Use:   "rename",
+	Short: "改歌单名称（写操作）",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if playlistID == "" {
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --id"))
+		}
+		if playlistName == "" {
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --name"))
+		}
+		dryRun, e := guardWrite(cmd)
+		if e != nil {
+			output.Fail(e)
+		}
+		if dryRun {
+			renderMutation(true, map[string]any{"id": playlistID, "name": playlistName})
+			return nil
+		}
+		if _, e := client.PlaylistRename(playlistID, playlistName); e != nil {
+			output.Fail(e)
+		}
+		renderMutation(false, map[string]any{"id": playlistID, "name": playlistName})
+		return nil
+	},
+}
+
+var playlistSetDescCmd = &cobra.Command{
+	Use:   "set-desc",
+	Short: "改歌单描述（写操作）",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if playlistID == "" {
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --id"))
+		}
+		if playlistDesc == "" {
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --desc"))
+		}
+		dryRun, e := guardWrite(cmd)
+		if e != nil {
+			output.Fail(e)
+		}
+		if dryRun {
+			renderMutation(true, map[string]any{"id": playlistID, "desc": playlistDesc})
+			return nil
+		}
+		if _, e := client.PlaylistSetDesc(playlistID, playlistDesc); e != nil {
+			output.Fail(e)
+		}
+		renderMutation(false, map[string]any{"id": playlistID, "desc": playlistDesc})
+		return nil
+	},
+}
+
+var playlistSetTagsCmd = &cobra.Command{
+	Use:   "set-tags",
+	Short: "改歌单标签（写操作）",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if playlistID == "" {
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --id"))
+		}
+		tags := splitComma(playlistTags)
+		if len(tags) == 0 {
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --tags（逗号分隔）"))
+		}
+		dryRun, e := guardWrite(cmd)
+		if e != nil {
+			output.Fail(e)
+		}
+		if dryRun {
+			renderMutation(true, map[string]any{"id": playlistID, "tags": tags})
+			return nil
+		}
+		if _, e := client.PlaylistSetTags(playlistID, tags); e != nil {
+			output.Fail(e)
+		}
+		renderMutation(false, map[string]any{"id": playlistID, "tags": tags})
+		return nil
+	},
+}
+
 // newPlaylistIDFromRaw 尝试从 /playlist/create 响应解析新歌单 id（string）。
-// TODO(apply): 字段名待实测核对，先覆盖常见位置（顶层 id / playlist.id）。
 func newPlaylistIDFromRaw(raw json.RawMessage) string {
 	var probe struct {
 		ID       json.Number `json:"id"`
@@ -246,7 +540,25 @@ func init() {
 	playlistRemoveSongCmd.Flags().StringVar(&playlistSongIDs, "song-ids", "", "歌曲 id（逗号分隔多个）")
 	addWriteFlags(playlistRemoveSongCmd)
 
+	// Phase 3：重排与元数据编辑
+	playlistReorderSongsCmd.Flags().StringVar(&playlistID, "id", "", "歌单 id")
+	playlistReorderSongsCmd.Flags().StringVar(&playlistBy, "by", "album", "排序规则（本版本仅 album）")
+	addWriteFlags(playlistReorderSongsCmd)
+	playlistReorderCmd.Flags().StringVar(&playlistOrderStr, "order", "", "歌单 id 顺序（逗号分隔）")
+	addWriteFlags(playlistReorderCmd)
+	playlistRenameCmd.Flags().StringVar(&playlistID, "id", "", "歌单 id")
+	playlistRenameCmd.Flags().StringVar(&playlistName, "name", "", "新名称")
+	addWriteFlags(playlistRenameCmd)
+	playlistSetDescCmd.Flags().StringVar(&playlistID, "id", "", "歌单 id")
+	playlistSetDescCmd.Flags().StringVar(&playlistDesc, "desc", "", "新描述")
+	addWriteFlags(playlistSetDescCmd)
+	playlistSetTagsCmd.Flags().StringVar(&playlistID, "id", "", "歌单 id")
+	playlistSetTagsCmd.Flags().StringVar(&playlistTags, "tags", "", "新标签（逗号分隔）")
+	addWriteFlags(playlistSetTagsCmd)
+
 	playlistCmd.AddCommand(playlistListCmd, playlistGetCmd, playlistTracksCmd,
-		playlistCreateCmd, playlistDeleteCmd, playlistAddSongCmd, playlistRemoveSongCmd)
+		playlistCreateCmd, playlistDeleteCmd, playlistAddSongCmd, playlistRemoveSongCmd,
+		playlistReorderSongsCmd, playlistReorderCmd, playlistRenameCmd,
+		playlistSetDescCmd, playlistSetTagsCmd)
 	rootCmd.AddCommand(playlistCmd)
 }

@@ -128,6 +128,11 @@ ncm-cli like like --id 347230 --confirm
 | `playlist delete` | 删除歌单（写，不可逆）→ `{deleted_ids}` | `--id`（逗号分隔多个）、`--confirm`/`--dry-run` |
 | `playlist add-song` | 向歌单添加歌曲（写）→ `{pid,song_ids}` | `--pid`、`--song-ids`（逗号分隔）、`--confirm`/`--dry-run` |
 | `playlist remove-song` | 从歌单移除歌曲（写）→ `{pid,song_ids}` | `--pid`、`--song-ids`、`--confirm`/`--dry-run` |
+| `playlist reorder-songs` | 按专辑时间线重排歌单内歌曲（写）→ `{song_ids,tracks}` | `--id`、`--by album`、`--confirm`/`--dry-run` |
+| `playlist reorder` | 调整歌单间顺序（写）→ `{order}` | `--order`（逗号分隔歌单 id）、`--confirm`/`--dry-run` |
+| `playlist rename` | 改歌单名（写）→ `{id,name}` | `--id`、`--name`、`--confirm`/`--dry-run` |
+| `playlist set-desc` | 改歌单描述（写）→ `{id,desc}` | `--id`、`--desc`、`--confirm`/`--dry-run` |
+| `playlist set-tags` | 改歌单标签（写）→ `{id,tags}` | `--id`、`--tags`（逗号分隔）、`--confirm`/`--dry-run` |
 
 ### account（读）
 
@@ -183,6 +188,11 @@ ncm-cli like like --id 347230 --confirm
 {"id":"18133251824","name":"夜跑歌单","mutating":true}                  // playlist create
 {"deleted_ids":["6812423091"],"mutating":true}                        // playlist delete
 {"pid":"6812423091","song_ids":["347230","347231"],"mutating":true}    // playlist add-song
+{"song_ids":["67063","66999",...],"tracks":[<song 精简对象>...],"mutating":true}   // playlist reorder-songs
+{"order":["111","222","333"],"mutating":true}                          // playlist reorder
+{"id":"6812423091","name":"新名字","mutating":true}                     // playlist rename
+{"id":"6812423091","desc":"夜跑专用","mutating":true}                   // playlist set-desc
+{"id":"6812423091","tags":["跑步","流行"],"mutating":true}              // playlist set-tags
 
 // 写命令预览（--dry-run，mutating:false + dry_run:true，不发请求）
 {"id":"347230","liked":true,"mutating":false,"dry_run":true}
@@ -213,4 +223,13 @@ ncm-cli like like --id 347230 --confirm
 ./ncm-cli playlist create --name "夜跑歌单" --confirm
 ./ncm-cli playlist add-song --pid 6812423091 --song-ids 347230,347231 --confirm
 ./ncm-cli like like --id 347230 --confirm
+
+# 歌单整理：先预览重排顺序，再确认写回（reorder-songs 按专辑发布时间+碟号+曲目号还原时间线）
+./ncm-cli playlist reorder-songs --id 18133165655 --by album --dry-run
+./ncm-cli playlist reorder-songs --id 18133165655 --by album --confirm
+
+# 歌单元数据编辑（先预览再执行）
+./ncm-cli playlist rename --id 6812423091 --name "新名字" --confirm
+./ncm-cli playlist set-desc --id 6812423091 --desc "夜跑专用" --confirm
+./ncm-cli playlist set-tags --id 6812423091 --tags "跑步,流行" --confirm
 ```
