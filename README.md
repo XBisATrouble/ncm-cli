@@ -121,6 +121,7 @@ export NCM_UPSTREAM=http://<your-enhanced-host>:3000
 
 - `code` 为机器可读字符串：`NOT_LOGGED_IN` / `NOT_FOUND` / `INVALID_ARGUMENT` / `UPSTREAM_ERROR`。
 - 写操作 payload 额外带 `"mutating": true`；`--dry-run` 时为 `"mutating": false, "dry_run": true`。
+- list 类命令（`search` / `playlist list` / `playlist tracks`）的 `data` 为 `{ "<资源>": [...], "page": {...} }`：`page` 含 `limit` / `offset` / `total`（端点无总数时为 `null`）/ `has_more` / `next_offset`，Agent 据此自驱动翻页。`--raw` 直出上游原始 JSON、不包裹 `page`；单资源命令（`song get` / `album get` / `playlist get` 等）不含 `page`。
 - 字段级 schema 契约见 [openspec/specs/](./openspec/specs/)。
 
 ---

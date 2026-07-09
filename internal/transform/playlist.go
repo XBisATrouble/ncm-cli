@@ -37,19 +37,26 @@ func (p playlistItem) toBrief(currentUID string) PlaylistBrief {
 	}
 }
 
-// PlaylistsFromUser 解析 /user/playlist 的 playlist[] 为歌单精简数组。
-func PlaylistsFromUser(raw json.RawMessage, currentUID string) ([]PlaylistBrief, *output.Error) {
+// PlaylistsFromUser 解析 /user/playlist 的 playlist[] 为歌单精简数组，并保留上游顶层
+// more 布尔作为分页信号。more 缺失时回退 false：/user/playlist 是 limit+1 模式，returned==limit
+// 恒真不可用（design D3），故保守返回无下一页。
+func PlaylistsFromUser(raw json.RawMessage, currentUID string) ([]PlaylistBrief, bool, *output.Error) {
 	var resp struct {
 		Playlist []playlistItem `json:"playlist"`
+		More     *bool         `json:"more"`
 	}
 	if e := Decode(raw, &resp); e != nil {
-		return nil, e
+		return nil, false, e
 	}
 	out := make([]PlaylistBrief, 0, len(resp.Playlist))
 	for _, p := range resp.Playlist {
 		out = append(out, p.toBrief(currentUID))
 	}
-	return out, nil
+	hasMore := false
+	if resp.More != nil {
+		hasMore = *resp.More
+	}
+	return out, hasMore, nil
 }
 
 // PlaylistFromDetail 解析 /playlist/detail 的 playlist 为歌单精简对象。

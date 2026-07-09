@@ -49,11 +49,14 @@ var playlistListCmd = &cobra.Command{
 			output.RenderRaw(raw)
 			return nil
 		}
-		list, e2 := transform.PlaylistsFromUser(raw, currentUID())
+		list, hasMore, e2 := transform.PlaylistsFromUser(raw, currentUID())
 		if e2 != nil {
 			output.Fail(e2)
 		}
-		output.Render(list)
+		output.Render(map[string]any{
+			"playlists": list,
+			"page":      output.BuildPage(playlistLimit, playlistOffset, len(list), nil, hasMore),
+		})
 		return nil
 	},
 }
@@ -101,7 +104,11 @@ var playlistTracksCmd = &cobra.Command{
 		if e2 != nil {
 			output.Fail(e2)
 		}
-		output.Render(map[string]any{"tracks": songs})
+		hasMore := len(songs) == playlistLimit // 满页则可能还有（整数倍边界末页误报可接受，下游取空数组即停）
+		output.Render(map[string]any{
+			"tracks": songs,
+			"page":   output.BuildPage(playlistLimit, playlistOffset, len(songs), nil, hasMore),
+		})
 		return nil
 	},
 }

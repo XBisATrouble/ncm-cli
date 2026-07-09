@@ -19,21 +19,23 @@ type SearchSuggest struct {
 	Albums  []SearchSuggestItem `json:"albums"`
 }
 
-// SongsFromSearch 解析 /cloudsearch 的 result.songs[] 为标准 song 数组。
-func SongsFromSearch(raw json.RawMessage) ([]Song, *output.Error) {
+// SongsFromSearch 解析 /cloudsearch 的 result.songs[] 为标准 song 数组，并保留上游
+// result.songCount 作为分页总数（songCount 缺失时返回 nil，由调用方降级为 has_more=returned==limit）。
+func SongsFromSearch(raw json.RawMessage) ([]Song, *int64, *output.Error) {
 	var resp struct {
 		Result struct {
-			Songs []rawSong `json:"songs"`
+			Songs     []rawSong `json:"songs"`
+			SongCount *int64    `json:"songCount"`
 		} `json:"result"`
 	}
 	if e := Decode(raw, &resp); e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	out := make([]Song, 0, len(resp.Result.Songs))
 	for _, s := range resp.Result.Songs {
 		out = append(out, s.toSong())
 	}
-	return out, nil
+	return out, resp.Result.SongCount, nil
 }
 
 // SuggestFromSearch 解析 /search/suggest 的 result.{songs,artists,albums}。

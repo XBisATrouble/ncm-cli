@@ -27,11 +27,20 @@ var searchCmd = &cobra.Command{
 			output.RenderRaw(raw)
 			return nil
 		}
-		songs, e2 := transform.SongsFromSearch(raw)
+		songs, total, e2 := transform.SongsFromSearch(raw)
 		if e2 != nil {
 			output.Fail(e2)
 		}
-		output.Render(songs)
+		var hasMore bool
+		if total != nil {
+			hasMore = int64(offset)+int64(len(songs)) < *total
+		} else {
+			hasMore = len(songs) == limit // songCount 缺失时回退 returned==limit
+		}
+		output.Render(map[string]any{
+			"songs": songs,
+			"page":  output.BuildPage(limit, offset, len(songs), total, hasMore),
+		})
 		return nil
 	},
 }

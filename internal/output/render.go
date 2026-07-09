@@ -29,6 +29,22 @@ func RenderRaw(raw json.RawMessage) {
 	fmt.Printf("{\"data\":%s}\n", raw)
 }
 
+// BuildPage 构造统一的分页元信息子对象 {limit, offset, total, has_more, next_offset}，
+// 供 list 类命令（search / playlist list / playlist tracks）包裹进 data。
+// total 为 nil 时序列化为 null（端点无总数，或上游 total 字段缺失）；next_offset 统一为
+// offset+returned，与 total 有无无关；returned 不作为字段输出（调用方可从业务数组长度获知）。
+// hasMore 由调用方按端点取数规则算好传入（search=offset+returned<total；playlist
+// tracks=returned==limit；playlist list=上游 more），本函数不染指推导。
+func BuildPage(limit, offset, returned int, total *int64, hasMore bool) map[string]any {
+	return map[string]any{
+		"limit":       limit,
+		"offset":      offset,
+		"total":       total,
+		"has_more":    hasMore,
+		"next_offset": offset + returned,
+	}
+}
+
 // Fail 输出 { "error": {...} } 并按 code 对应的退出码退出。
 func Fail(e *Error) {
 	errObj := map[string]any{"code": string(e.Code), "message": e.Message}
