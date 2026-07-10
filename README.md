@@ -56,9 +56,10 @@ ncm-cli 把网易云音乐 API 转换为瘦身、可串联的结构化 JSON，�
 
 | 能力 | 说明 |
 |------|------|
-| `artist get / hot-songs / all-songs / albums` | 歌手详情与作品 |
+| `artist get / hot-songs / all-songs / albums / similar` | 歌手详情、作品、相似歌手 |
 | `album get / new` | 专辑详情、新碟上架 |
-| `discover daily-songs / daily-playlists / fm / new-songs / toplist` | 每日推荐、私人 FM、榜单 |
+| `discover daily-songs / daily-playlists / fm / new-songs / toplist` | 每日推荐、私人 FM、榜单（只读） |
+| `discover dislike / fm-trash` | 日推不喜欢、FM 垃圾桶（写，不可逆） |
 
 ### playlist（歌单，读 + 写）
 
@@ -75,6 +76,8 @@ ncm-cli 把网易云音乐 API 转换为瘦身、可串联的结构化 JSON，�
 | 能力 | 说明 |
 |------|------|
 | `account status / detail` | 登录状态、账号详情（只读） |
+| `account recent / record` | 最近播放、听歌排行（只读，推荐画像数据底座） |
+| `account albums / artists` | 收藏专辑、收藏歌手（只读，推荐画像数据底座） |
 | `like list` | 红心歌曲 id 列表（只读） |
 | `like like / unlike` | 喜欢 / 取消喜欢（写） |
 
@@ -122,7 +125,7 @@ export NCM_UPSTREAM=http://<your-enhanced-host>:3000
 失败: { "error": { "code": <str>, "message": <str>, "hint"?: <str> } }  exit != 0
 ```
 
-- `code` 为机器可读字符串：`NOT_LOGGED_IN` / `NOT_FOUND` / `INVALID_ARGUMENT` / `UPSTREAM_ERROR`。
+- `code` 为机器可读字符串：`NOT_LOGGED_IN` / `NOT_FOUND` / `INVALID_ARGUMENT` / `UPSTREAM_ERROR` / `NO_MORE_RECOMMENDATION`（日推 dislike 不在今日池）。
 - 写操作 payload 额外带 `"mutating": true`；`--dry-run` 时为 `"mutating": false, "dry_run": true`。
 - list 类命令（`search` / `playlist list` / `playlist tracks`）的 `data` 为 `{ "<资源>": [...], "page": {...} }`：`page` 含 `limit` / `offset` / `total`（端点无总数时为 `null`）/ `has_more` / `next_offset`，Agent 据此自驱动翻页。`--raw` 直出上游原始 JSON、不包裹 `page`；单资源命令（`song get` / `album get` / `playlist get` 等）不含 `page`。
 - 字段级 schema 契约见 [openspec/specs/](./openspec/specs/)。

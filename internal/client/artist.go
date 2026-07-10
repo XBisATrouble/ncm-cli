@@ -36,3 +36,10 @@ func ArtistAlbum(id string, limit, offset int) (json.RawMessage, *output.Error) 
 	setPage(q, limit, offset)
 	return Get("/artist/album", q)
 }
+
+// SimiArtist 调用 /simi/artist?id=（相似歌手，需登录）。返回旧版歌手结构，含 alg 算法标记。
+func SimiArtist(id string) (json.RawMessage, *output.Error) {
+	q := url.Values{}
+	q.Set("id", id)
+	return Get("/simi/artist", q)
+}

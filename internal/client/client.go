@@ -14,7 +14,7 @@ import (
 )
 
 // baseURL 是上游 NeteaseCloudMusicApi Enhanced 的地址，由调用方通过 SetBaseURL 配置
-//（--upstream flag 或 NCM_UPSTREAM 环境变量）。不写死，避免泄露私有部署地址。
+// （--upstream flag 或 NCM_UPSTREAM 环境变量）。不写死，避免泄露私有部署地址。
 var baseURL string
 
 // SetBaseURL 设置上游地址，去掉尾部斜杠以便与 path 拼接。
@@ -82,6 +82,11 @@ func parseResp(body []byte, statusCode int) (json.RawMessage, *output.Error) {
 		if statusCode == http.StatusNotFound {
 			return nil, output.NewError(output.CodeNotFound, "上游资源不存在 (HTTP 404)")
 		}
+		if statusCode == 432 {
+			// /recommend/songs/dislike 对不在今日日推池的 id 返回 HTTP 432 + {code:432,message:"今日暂无更多推荐"}。
+			// 识别为语义错误而非笼统 UPSTREAM_ERROR，让 Agent 知道「该歌不在今日池」而非上游故障。
+			return nil, output.NewError(output.CodeNoMoreRecommendation, upstreamMessage(body, "今日暂无更多推荐"))
+		}
 		return nil, output.NewError(output.CodeUpstreamError,
 			fmt.Sprintf("上游返回 HTTP %d", statusCode))
 	}
@@ -98,6 +103,18 @@ func parseResp(body []byte, statusCode int) (json.RawMessage, *output.Error) {
 			"上游服务端需保持登录态，联系服务端重新登录后重试")
 	}
 	return json.RawMessage(body), nil
+}
+
+// upstreamMessage 从响应体提取 message 字段；缺失或解析失败时返回 fallback。
+// 用于把上游非 200 响应里的可读消息透传给 Agent，而非丢失成「上游返回 HTTP N」。
+func upstreamMessage(body []byte, fallback string) string {
+	var probe struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(body, &probe) == nil && probe.Message != "" {
+		return probe.Message
+	}
+	return fallback
 }
 
 // ensureOK 校验写端点响应顶层 code：200 → nil；301/302 → NOT_LOGGED_IN；其他 → UPSTREAM_ERROR。

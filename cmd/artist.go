@@ -115,13 +115,38 @@ var artistAlbumsCmd = &cobra.Command{
 	},
 }
 
+var artistSimilarCmd = &cobra.Command{
+	Use:   "similar",
+	Short: "查询相似歌手（需登录）",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if artistID == "" {
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --id"))
+		}
+		raw, e := client.SimiArtist(artistID)
+		if e != nil {
+			output.Fail(e)
+		}
+		if Raw() {
+			output.RenderRaw(raw)
+			return nil
+		}
+		artists, e2 := transform.SimilarArtistsFromResp(raw)
+		if e2 != nil {
+			output.Fail(e2)
+		}
+		output.Render(artists)
+		return nil
+	},
+}
+
 func init() {
 	artistGetCmd.Flags().StringVar(&artistID, "id", "", "歌手 id")
 	artistHotSongsCmd.Flags().StringVar(&artistID, "id", "", "歌手 id")
 	artistAllSongsCmd.Flags().StringVar(&artistID, "id", "", "歌手 id")
 	artistAlbumsCmd.Flags().StringVar(&artistID, "id", "", "歌手 id")
+	artistSimilarCmd.Flags().StringVar(&artistID, "id", "", "歌手 id")
 	addLimitOffset(artistAllSongsCmd, &artistLimit, &artistOffset)
 	addLimitOffset(artistAlbumsCmd, &artistLimit, &artistOffset)
-	artistCmd.AddCommand(artistGetCmd, artistHotSongsCmd, artistAllSongsCmd, artistAlbumsCmd)
+	artistCmd.AddCommand(artistGetCmd, artistHotSongsCmd, artistAllSongsCmd, artistAlbumsCmd, artistSimilarCmd)
 	rootCmd.AddCommand(artistCmd)
 }

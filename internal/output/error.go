@@ -4,10 +4,11 @@ package output
 type Code string
 
 const (
-	CodeNotLoggedIn     Code = "NOT_LOGGED_IN"
-	CodeNotFound        Code = "NOT_FOUND"
-	CodeInvalidArgument Code = "INVALID_ARGUMENT"
-	CodeUpstreamError   Code = "UPSTREAM_ERROR"
+	CodeNotLoggedIn          Code = "NOT_LOGGED_IN"
+	CodeNotFound             Code = "NOT_FOUND"
+	CodeInvalidArgument      Code = "INVALID_ARGUMENT"
+	CodeUpstreamError        Code = "UPSTREAM_ERROR"
+	CodeNoMoreRecommendation Code = "NO_MORE_RECOMMENDATION"
 )
 
 // ExitCode 把错误类别映射为进程退出码。
@@ -17,7 +18,7 @@ func (c Code) ExitCode() int {
 		return 1
 	case CodeInvalidArgument:
 		return 2
-	case CodeUpstreamError:
+	case CodeUpstreamError, CodeNoMoreRecommendation:
 		return 3
 	default:
 		return 1

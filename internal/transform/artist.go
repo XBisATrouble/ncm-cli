@@ -49,3 +49,40 @@ func ArtistFromDetail(raw json.RawMessage) (ArtistDetail, *output.Error) {
 		MvCount:    a.MvSize,
 	}, nil
 }
+
+// SimilarArtist 是相似歌手精简对象。保留可用的 alg 算法标记。
+type SimilarArtist struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	MusicSize int    `json:"music_size"`
+	AlbumSize int    `json:"album_size"`
+	Alg       string `json:"alg,omitempty"`
+}
+
+// SimilarArtistsFromResp 解析 /simi/artist 的 artists[]（旧版歌手结构）。
+// 瘦身冗余字段（img1v1/picId 等），id 转 string，保留可用的 alg。
+func SimilarArtistsFromResp(raw json.RawMessage) ([]SimilarArtist, *output.Error) {
+	var resp struct {
+		Artists []struct {
+			ID        json.Number `json:"id"`
+			Name      string      `json:"name"`
+			MusicSize int         `json:"musicSize"`
+			AlbumSize int         `json:"albumSize"`
+			Alg       string      `json:"alg"`
+		} `json:"artists"`
+	}
+	if e := Decode(raw, &resp); e != nil {
+		return nil, e
+	}
+	out := make([]SimilarArtist, 0, len(resp.Artists))
+	for _, a := range resp.Artists {
+		out = append(out, SimilarArtist{
+			ID:        a.ID.String(),
+			Name:      a.Name,
+			MusicSize: a.MusicSize,
+			AlbumSize: a.AlbumSize,
+			Alg:       a.Alg,
+		})
+	}
+	return out, nil
+}
