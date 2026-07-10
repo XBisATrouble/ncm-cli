@@ -60,6 +60,12 @@ url 端点的过期字段是 `expi`（相对当前的剩余秒数，实测约 12
 
 `/likelist`、`/playlist/track/all`、`/playlist/detail` 有数秒~更久的读缓存。写是否生效**以写端点自身响应为准**，不要写完立刻读同资源来"确认"（会读到旧值误判失败）。reorder 类写后读延迟约 10s。
 
+### ⑪ `playlist add-song` 自动反转 + 非空追加 prepend 限制
+
+`/playlist/tracks` `op=add` 多首时**逐首 prepend 到歌单头部**，传入 `[a,b,c]` 歌单变 `[c,b,a]`。`playlist add-song` 已在 cmd 层**默认反转** `--song-ids`，保证「传正序得正序」（**仅限新歌之间**），单首无影响；调用方已手动反序时加 `--no-reverse` 跳过。输出带 `written_order`（实际发上游顺序）与 `order:"preserved"` 可核对。
+
+但非空追加时**新歌全在歌单头部**（上游 prepend 限制，已实测），默认反转**无法把新歌放到尾部**——只能保证新歌之间顺序。追加到尾部须改用 `playlist reorder-songs`。此外 `mutating:true` 仅代表请求被上游接受、不代表已落盘（登录态失效时可能静默不写入，见陷阱 ⑩），输出 `hint` 引导用 `playlist get` 的 `track_count` 交叉确认。`--id` 为目标歌单主 flag，`--pid` 为等价 alias。
+
 ---
 
 ## 添加新命令的三层链路（不要跳层）

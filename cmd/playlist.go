@@ -19,14 +19,15 @@ var (
 	playlistLimit  int
 	playlistOffset int
 	// 写命令专用 flag
-	playlistName     string // create / rename --name
-	playlistDeleteID string // delete --id（逗号分隔多 id）
-	playlistPID      string // add/remove-song --pid
-	playlistSongIDs  string // add/remove-song --song-ids（逗号分隔）
-	playlistBy       string // reorder-songs --by
-	playlistOrderStr string // reorder --order（逗号分隔歌单 id）
-	playlistDesc     string // set-desc --desc
-	playlistTags     string // set-tags --tags（逗号分隔）
+	playlistName      string // create / rename --name
+	playlistDeleteID  string // delete --id（逗号分隔多 id）
+	playlistPID       string // add/remove-song --id（--pid 为等价 alias，绑同一变量）
+	playlistSongIDs   string // add/remove-song --song-ids（逗号分隔）
+	playlistNoReverse bool   // add-song --no-reverse（跳过默认反转）
+	playlistBy        string // reorder-songs --by
+	playlistOrderStr  string // reorder --order（逗号分隔歌单 id）
+	playlistDesc      string // set-desc --desc
+	playlistTags      string // set-tags --tags（逗号分隔）
 )
 
 var playlistCmd = &cobra.Command{
@@ -174,24 +175,38 @@ var playlistAddSongCmd = &cobra.Command{
 	Short: "向歌单添加歌曲（写操作）",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if playlistPID == "" || playlistSongIDs == "" {
-			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --pid 或 --song-ids"))
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --id（或 --pid）或 --song-ids"))
 		}
 		songIDs := splitComma(playlistSongIDs)
 		if len(songIDs) == 0 {
 			output.Fail(output.NewError(output.CodeInvalidArgument, "--song-ids 无有效 id"))
 		}
+		// 上游 /playlist/tracks op=add 多首时逐首 prepend 到歌单头部，新歌之间顺序与传入相反。
+		// cmd 层默认反转，保证「传正序得正序」（单首反转无影响）；--no-reverse 跳过反转。
+		// client 如实透传 writtenOrder，不做入参改写（反转职责在 cmd）。
+		writtenOrder := songIDs
+		if !playlistNoReverse {
+			writtenOrder = reverseStrings(songIDs)
+		}
 		dryRun, e := guardWrite(cmd)
 		if e != nil {
 			output.Fail(e)
 		}
+		payload := map[string]any{
+			"pid":           playlistPID,
+			"song_ids":      songIDs,
+			"written_order": writtenOrder,
+			"order":         "preserved",
+		}
 		if dryRun {
-			renderMutation(true, map[string]any{"pid": playlistPID, "song_ids": songIDs})
+			renderMutation(true, payload)
 			return nil
 		}
-		if _, e := client.PlaylistTracks("add", playlistPID, songIDs); e != nil {
+		if _, e := client.PlaylistTracks("add", playlistPID, writtenOrder); e != nil {
 			output.Fail(e)
 		}
-		renderMutation(false, map[string]any{"pid": playlistPID, "song_ids": songIDs})
+		payload["hint"] = addRemoveHint
+		renderMutation(false, payload)
 		return nil
 	},
 }
@@ -201,24 +216,30 @@ var playlistRemoveSongCmd = &cobra.Command{
 	Short: "从歌单移除歌曲（写操作）",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if playlistPID == "" || playlistSongIDs == "" {
-			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --pid 或 --song-ids"))
+			output.Fail(output.NewError(output.CodeInvalidArgument, "缺少必填参数 --id（或 --pid）或 --song-ids"))
 		}
 		songIDs := splitComma(playlistSongIDs)
 		if len(songIDs) == 0 {
 			output.Fail(output.NewError(output.CodeInvalidArgument, "--song-ids 无有效 id"))
 		}
+		// 删除顺序无关，不反转。
 		dryRun, e := guardWrite(cmd)
 		if e != nil {
 			output.Fail(e)
 		}
+		payload := map[string]any{
+			"pid":      playlistPID,
+			"song_ids": songIDs,
+		}
 		if dryRun {
-			renderMutation(true, map[string]any{"pid": playlistPID, "song_ids": songIDs})
+			renderMutation(true, payload)
 			return nil
 		}
 		if _, e := client.PlaylistTracks("del", playlistPID, songIDs); e != nil {
 			output.Fail(e)
 		}
-		renderMutation(false, map[string]any{"pid": playlistPID, "song_ids": songIDs})
+		payload["hint"] = addRemoveHint
+		renderMutation(false, payload)
 		return nil
 	},
 }
@@ -511,6 +532,19 @@ var playlistSetTagsCmd = &cobra.Command{
 	},
 }
 
+// addRemoveHint 是 add-song / remove-song 真实执行（非 dry-run）输出附带的提示：
+// mutating:true 仅代表请求被上游接受，不代表已实际落盘（登录态失效时上游可能返回 body.code=200 但静默不写入）。
+const addRemoveHint = "mutating:true 仅代表请求被上游接受，不代表已实际落盘；登录态失效时可能静默不写入，可用 playlist get 的 track_count 交叉确认"
+
+// reverseStrings 返回入参切片的反转副本（不改原切片）。
+func reverseStrings(s []string) []string {
+	out := make([]string, len(s))
+	for i, v := range s {
+		out[len(s)-1-i] = v
+	}
+	return out
+}
+
 // newPlaylistIDFromRaw 尝试从 /playlist/create 响应解析新歌单 id（string）。
 func newPlaylistIDFromRaw(raw json.RawMessage) string {
 	var probe struct {
@@ -540,10 +574,13 @@ func init() {
 	addWriteFlags(playlistCreateCmd)
 	playlistDeleteCmd.Flags().StringVar(&playlistDeleteID, "id", "", "歌单 id（逗号分隔多个）")
 	addWriteFlags(playlistDeleteCmd)
-	playlistAddSongCmd.Flags().StringVar(&playlistPID, "pid", "", "目标歌单 id")
-	playlistAddSongCmd.Flags().StringVar(&playlistSongIDs, "song-ids", "", "歌曲 id（逗号分隔多个）")
+	playlistAddSongCmd.Flags().StringVar(&playlistPID, "id", "", "目标歌单 id（--pid 为等价 alias，任给其一即可）")
+	playlistAddSongCmd.Flags().StringVar(&playlistPID, "pid", "", "目标歌单 id（--id 的等价 alias）")
+	playlistAddSongCmd.Flags().StringVar(&playlistSongIDs, "song-ids", "", "歌曲 id（逗号分隔多个）。默认保证「新歌之间顺序 = 传入顺序」；非空追加时新歌在歌单头部（上游 prepend 限制），需追加到尾部用 playlist reorder-songs")
+	playlistAddSongCmd.Flags().BoolVar(&playlistNoReverse, "no-reverse", false, "跳过默认反转，原样发上游（调用方已手动按反序传入时使用）")
 	addWriteFlags(playlistAddSongCmd)
-	playlistRemoveSongCmd.Flags().StringVar(&playlistPID, "pid", "", "目标歌单 id")
+	playlistRemoveSongCmd.Flags().StringVar(&playlistPID, "id", "", "目标歌单 id（--pid 为等价 alias，任给其一即可）")
+	playlistRemoveSongCmd.Flags().StringVar(&playlistPID, "pid", "", "目标歌单 id（--id 的等价 alias）")
 	playlistRemoveSongCmd.Flags().StringVar(&playlistSongIDs, "song-ids", "", "歌曲 id（逗号分隔多个）")
 	addWriteFlags(playlistRemoveSongCmd)
 
